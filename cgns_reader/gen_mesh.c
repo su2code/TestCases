@@ -19,7 +19,7 @@
  *   lower_1, lower_2    : BC "lower_wall", family "lower", given by one PointList in reverse order -> "lower"
  *   upper_side          : BCs "upper_1" and "upper_2", family "upper", half of the elements each -> "upper"
  *   quad_back           : BC "back", family "back" -> "back"
- *   tri_back            : BCs "back_1" and "back_2", family "back", both cover the same 3/4 of the elements -> "tri_back"
+ *   tri_back            : BCs "back_1" and "back_2", family "back_part", both cover the same 3/4 -> "tri_back"
  *   quad_front          : BCs "front_1" and "front_2" with families of the same names, half each -> "quad_front"
  *   tri_front           : BC "front", family "front" -> "front"
  */
@@ -94,8 +94,8 @@ int main(int argc, char** argv) {
   CHK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateY", y, &C));
   CHK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateZ", z, &C));
 
-  const char* fams[] = {"lower", "back", "front", "outlet", "upper", "front_1", "front_2"};
-  for (int f = 0; f < (lists ? 7 : 4); f++) {
+  const char* fams[] = {"lower", "back", "front", "outlet", "upper", "front_1", "front_2", "back_part"};
+  for (int f = 0; f < (lists ? 8 : 4); f++) {
     int F;
     CHK(cg_family_write(fn, B, fams[f], &F));
   }
@@ -198,8 +198,8 @@ int main(int argc, char** argv) {
         bc("front", "front", CGNS_ENUMV(BCSymmetryPlane), mid, next - 1);
       } else {
         bc("back", "back", CGNS_ENUMV(BCSymmetryPlane), first, mid - 1);
-        bc("back_1", "back", CGNS_ENUMV(BCSymmetryPlane), mid, mid + part - 1);
-        bc_list("back_2", "back", CGNS_ENUMV(BCSymmetryPlane), mid, mid + part - 1);
+        bc("back_1", "back_part", CGNS_ENUMV(BCSymmetryPlane), mid, mid + part - 1);
+        bc_list("back_2", "back_part", CGNS_ENUMV(BCSymmetryPlane), mid, mid + part - 1);
       }
       continue;
     }
