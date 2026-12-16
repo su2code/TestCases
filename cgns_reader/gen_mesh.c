@@ -10,6 +10,18 @@
  *   quad_back, tri_back : BC "back", family "back"         -> one marker "back"
  *   quad_front,tri_front: BC "front", family "front"       -> one marker "front"
  *   outlet              : BC "outlet", family "outlet"     -> marker "outlet"
+ * These names need CGNS_MARKER_NAMES= FAMILY.
+ *
+ * With a second argument ("gen_mesh mesh_channel_lists.cgns lists") the mesh is the same, but the boundary conditions
+ * are the difficult ones of the test cgns_reader/channel_lists.cfg:
+ *   inlet               : no BC covers it -> "inlet"
+ *   outlet              : BC "outlet" without family, given by a PointList -> "outlet"
+ *   lower_1, lower_2    : BC "lower_wall", family "lower", given by one PointList in reverse order -> "lower"
+ *   upper_side          : BCs "upper_1" and "upper_2", family "upper", half of the elements each -> "upper"
+ *   quad_back           : BC "back", family "back" -> "back"
+ *   tri_back            : BCs "back_1" and "back_2", family "back_part", both cover the same 3/4 -> "tri_back"
+ *   quad_front          : BCs "front_1" and "front_2" with families of the same names, half each -> "quad_front"
+ *   tri_front           : BC "front", family "front" -> "front"
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,8 +58,22 @@ static void bc(const char* name, const char* family, CGNS_ENUMT(BCType_t) type, 
   }
 }
 
+/* Boundary condition given by the list of its elements, from the last to the first. */
+static void bc_list(const char* name, const char* family, CGNS_ENUMT(BCType_t) type, cgsize_t first, cgsize_t last) {
+  int bc;
+  cgsize_t list[256], m = 0;
+  for (cgsize_t e = last; e >= first; e--) list[m++] = e;
+  CHK(cg_boco_write(fn, B, Z, name, type, CGNS_ENUMV(PointList), m, list, &bc));
+  CHK(cg_boco_gridlocation_write(fn, B, Z, bc, CGNS_ENUMV(FaceCenter)));
+  if (family) {
+    CHK(cg_goto(fn, B, "Zone_t", Z, "ZoneBC_t", 1, "BC_t", bc, "end"));
+    CHK(cg_famname_write(family));
+  }
+}
+
 int main(int argc, char** argv) {
   const char* file = argc > 1 ? argv[1] : "mesh_channel_sections.cgns";
+  const int lists = argc > 2;
   double x[NI * NJ * NK], y[NI * NJ * NK], z[NI * NJ * NK];
   for (int k = 0; k < NK; k++)
     for (int j = 0; j < NJ; j++)
@@ -68,8 +94,8 @@ int main(int argc, char** argv) {
   CHK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateY", y, &C));
   CHK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateZ", z, &C));
 
-  const char* fams[] = {"lower", "back", "front", "outlet"};
-  for (int f = 0; f < 4; f++) {
+  const char* fams[] = {"lower", "back", "front", "outlet", "upper", "front_1", "front_2", "back_part"};
+  for (int f = 0; f < (lists ? 8 : 4); f++) {
     int F;
     CHK(cg_family_write(fn, B, fams[f], &F));
   }
@@ -117,7 +143,8 @@ int main(int argc, char** argv) {
       for (int a = 0; a < 4; a++) conn[m++] = q[a];
     }
   first = section("outlet", CGNS_ENUMV(QUAD_4), m / 4);
-  bc("outlet", "outlet", CGNS_ENUMV(BCOutflow), first, next - 1);
+  if (lists) bc_list("outlet", NULL, CGNS_ENUMV(BCOutflow), first, next - 1);
+  else bc("outlet", "outlet", CGNS_ENUMV(BCOutflow), first, next - 1);
 
   for (int part = 0; part < 2; part++) {
     m = 0;
@@ -129,7 +156,8 @@ int main(int argc, char** argv) {
     mid = section(part ? "lower_2" : "lower_1", CGNS_ENUMV(QUAD_4), m / 4);
     if (!part) first = mid;
   }
-  bc("lower_wall", "lower", CGNS_ENUMV(BCWallInviscid), first, next - 1);
+  if (lists) bc_list("lower_wall", "lower", CGNS_ENUMV(BCWallInviscid), first, next - 1);
+  else bc("lower_wall", "lower", CGNS_ENUMV(BCWallInviscid), first, next - 1);
 
   m = 0;
   for (int k = 0; k < NK - 1; k++)
@@ -138,7 +166,13 @@ int main(int argc, char** argv) {
       for (int a = 0; a < 4; a++) conn[m++] = q[a];
     }
   first = section("upper_side", CGNS_ENUMV(QUAD_4), m / 4);
-  bc("upper", NULL, CGNS_ENUMV(BCWallInviscid), first, next - 1);
+  if (lists) {
+    const cgsize_t half = (next - first) / 2;
+    bc("upper_1", "upper", CGNS_ENUMV(BCWallInviscid), first, first + half - 1);
+    bc("upper_2", "upper", CGNS_ENUMV(BCWallInviscid), first + half, next - 1);
+  } else {
+    bc("upper", NULL, CGNS_ENUMV(BCWallInviscid), first, next - 1);
+  }
 
   for (int side = 0; side < 2; side++) {
     const int k = side ? NK - 1 : 0;
@@ -155,7 +189,20 @@ int main(int argc, char** argv) {
         cgsize_t t[6] = {n(i, j, k), n(i + 1, j, k), n(i + 1, j + 1, k), n(i, j, k), n(i + 1, j + 1, k), n(i, j + 1, k)};
         for (int a = 0; a < 6; a++) conn[m++] = t[a];
       }
-    section(side ? "tri_front" : "tri_back", CGNS_ENUMV(TRI_3), m / 3);
+    mid = section(side ? "tri_front" : "tri_back", CGNS_ENUMV(TRI_3), m / 3);
+    if (lists) {
+      const cgsize_t half = (mid - first) / 2, part = 3 * (next - mid) / 4;
+      if (side) {
+        bc("front_1", "front_1", CGNS_ENUMV(BCSymmetryPlane), first, first + half - 1);
+        bc("front_2", "front_2", CGNS_ENUMV(BCSymmetryPlane), first + half, mid - 1);
+        bc("front", "front", CGNS_ENUMV(BCSymmetryPlane), mid, next - 1);
+      } else {
+        bc("back", "back", CGNS_ENUMV(BCSymmetryPlane), first, mid - 1);
+        bc("back_1", "back_part", CGNS_ENUMV(BCSymmetryPlane), mid, mid + part - 1);
+        bc_list("back_2", "back_part", CGNS_ENUMV(BCSymmetryPlane), mid, mid + part - 1);
+      }
+      continue;
+    }
     bc(side ? "front" : "back", side ? "front" : "back", CGNS_ENUMV(BCSymmetryPlane), first, next - 1);
   }
 
